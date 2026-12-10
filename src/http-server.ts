@@ -26,6 +26,7 @@ import { z } from "zod";
 import {
   listSourcebooks,
   searchProvisions,
+  searchProvisionSections,
   getProvision,
   getProvisionSections,
   getProvisionAttachments,
@@ -67,6 +68,34 @@ const TOOLS = [
           description: "Filter by provision status. Optional.",
         },
         limit: { type: "number", description: "Max results (default 20)." },
+      },
+      required: ["query"],
+    },
+  },
+  {
+    name: "no_fin_search_sections",
+    description:
+      "Full-text search across decomposed sections of Finanstilsynet rundskriv and veiledninger. Returns pinpointed § hits with a highlighted snippet — preferable to no_fin_search_regulations when you need a specific paragraph rather than a whole document.",
+    inputSchema: {
+      type: "object" as const,
+      properties: {
+        query: {
+          type: "string",
+          description: "Search query in Norwegian or English",
+        },
+        sourcebook: {
+          type: "string",
+          description: "Filter by sourcebook ID. Optional.",
+        },
+        status: {
+          type: "string",
+          enum: ["in_force", "deleted", "not_yet_in_force"],
+          description: "Filter by parent provision status. Optional.",
+        },
+        limit: {
+          type: "number",
+          description: "Maximum number of results to return. Defaults to 20.",
+        },
       },
       required: ["query"],
     },
@@ -182,6 +211,17 @@ function createMcpServer(): Server {
         case "no_fin_search_regulations": {
           const parsed = SearchRegulationsArgs.parse(args);
           const results = searchProvisions({
+            query: parsed.query,
+            sourcebook: parsed.sourcebook,
+            status: parsed.status,
+            limit: parsed.limit,
+          });
+          return textContent({ results, count: results.length });
+        }
+
+        case "no_fin_search_sections": {
+          const parsed = SearchRegulationsArgs.parse(args);
+          const results = searchProvisionSections({
             query: parsed.query,
             sourcebook: parsed.sourcebook,
             status: parsed.status,
