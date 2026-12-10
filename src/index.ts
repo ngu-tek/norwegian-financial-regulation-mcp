@@ -23,7 +23,11 @@ import { z } from "zod";
 import {
   listSourcebooks,
   searchProvisions,
+  searchProvisionSections,
   getProvision,
+  getProvisionSections,
+  getProvisionSectionsByNumber,
+  getProvisionAttachments,
   searchEnforcement,
   checkProvisionCurrency,
 } from "./db.js";
@@ -50,7 +54,7 @@ const TOOLS = [
   {
     name: "no_fin_search_regulations",
     description:
-      "Full-text search across Finanstilsynet regulatory provisions. Returns forskrifter (regulations), rundskriv (circulars), and veiledninger (guidance). Supports Norwegian-language queries.",
+      "Full-text search across Finanstilsynet regulatory provisions (forskrifter, rundskriv, veiledninger). Returns lightweight metadata + a highlighted snippet — call no_fin_get_regulation for the full text, or no_fin_search_sections for pinpointed § matches inside rundskriv/veiledninger.",
     inputSchema: {
       type: "object" as const,
       properties: {
@@ -76,6 +80,34 @@ const TOOLS = [
     },
   },
   {
+    name: "no_fin_search_sections",
+    description:
+      "Full-text search across decomposed sections of Finanstilsynet rundskriv and veiledninger. Returns pinpointed § hits with a highlighted snippet — preferable to no_fin_search_regulations when you need a specific paragraph rather than a whole document.",
+    inputSchema: {
+      type: "object" as const,
+      properties: {
+        query: {
+          type: "string",
+          description: "Search query in Norwegian or English",
+        },
+        sourcebook: {
+          type: "string",
+          description: "Filter by sourcebook ID. Optional.",
+        },
+        status: {
+          type: "string",
+          enum: ["in_force", "deleted", "not_yet_in_force"],
+          description: "Filter by parent provision status. Optional.",
+        },
+        limit: {
+          type: "number",
+          description: "Maximum number of results to return. Defaults to 20.",
+        },
+      },
+      required: ["query"],
+    },
+  },
+  {
     name: "no_fin_get_regulation",
     description:
       "Get a specific Finanstilsynet provision by sourcebook and reference.",
@@ -88,7 +120,11 @@ const TOOLS = [
         },
         reference: {
           type: "string",
-          description: "Full provision reference (e.g., 'Rundskriv 14/2021')",
+          description: "Full provision reference (e.g., 'Rundskriv 14/2021', 'NRA 2022')",
+        },
+        section: {
+          type: "string",
+          description: "Return only this section instead of the full text. A section number ('3.2') or, for NO_AML_RISIKOVURDERINGER, a printed page ('12', 's. 12') or page range ('12-14', at most 50 pages). Optional.",
         },
       },
       required: ["sourcebook", "reference"],
@@ -166,6 +202,7 @@ const SearchRegulationsArgs = z.object({
 const GetRegulationArgs = z.object({
   sourcebook: z.string().min(1),
   reference: z.string().min(1),
+  section: z.string().min(1).optional(),
 });
 
 const SearchEnforcementArgs = z.object({
@@ -222,6 +259,17 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         return textContent({ results, count: results.length });
       }
 
+      case "no_fin_search_sections": {
+        const parsed = SearchRegulationsArgs.parse(args);
+        const results = searchProvisionSections({
+          query: parsed.query,
+          sourcebook: parsed.sourcebook,
+          status: parsed.status,
+          limit: parsed.limit,
+        });
+        return textContent({ results, count: results.length });
+      }
+
       case "no_fin_get_regulation": {
         const parsed = GetRegulationArgs.parse(args);
         const provision = getProvision(parsed.sourcebook, parsed.reference);
@@ -230,9 +278,43 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
             `Provision not found: ${parsed.sourcebook} ${parsed.reference}`,
           );
         }
+        if (parsed.section) {
+          const sections = getProvisionSectionsByNumber(provision.id, parsed.section);
+          if (sections.length === 0) {
+            return errorContent(
+              `Section not found: ${parsed.sourcebook} ${parsed.reference} ${parsed.section}`,
+            );
+          }
+          const { text: _text, ...meta } = provision;
+          return textContent({
+            ...meta,
+            sections,
+            _citation: buildCitation(
+              `${provision.reference} ${parsed.section}`,
+              `${provision.title ?? provision.reference}, ${parsed.section}`,
+              "no_fin_get_regulation",
+              {
+                sourcebook: parsed.sourcebook,
+                reference: parsed.reference,
+                section: parsed.section,
+              },
+            ),
+          });
+        }
+        const sections = getProvisionSections(provision.id);
+        const attachments = getProvisionAttachments(provision.id).map((a) => ({
+          url: a.url,
+          mime_type: a.mime_type,
+          filename: a.filename,
+          pages: a.pages,
+          bytes: a.bytes,
+          has_extracted_text: a.text != null && !a.text.startsWith("["),
+        }));
         const p = provision as unknown as Record<string, unknown>;
         return textContent({
           ...p,
+          sections,
+          attachments,
           _citation: buildCitation(
             String(p.reference ?? parsed.reference),
             String(p.title ?? p.reference ?? parsed.reference),
