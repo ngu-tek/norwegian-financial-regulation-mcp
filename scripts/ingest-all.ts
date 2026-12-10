@@ -233,6 +233,8 @@ function parseMetaData(
   name: string,
 ): { type: "rundskriv" | "veiledning"; reference: string } {
   if (metaData === "Veiledning") return { type: "veiledning", reference: name };
+  // Newer entries carry no number here; ingestArticlePage takes it from the page.
+  if (metaData === "Rundskriv") return { type: "rundskriv", reference: name };
 
   const match = metaData.match(/(?:Rundskriv(?:\/veiledninger)?)\s+(\d+\/\d{4})/);
   if (match?.[1]) return { type: "rundskriv", reference: `Rundskriv ${match[1]}` };
@@ -437,10 +439,14 @@ async function ingestArticlePage(entry: IndexEntry): Promise<void> {
     : parseNorwegianDate(entry.published);
 
   const title = (extracted?.title ?? entry.name).trim() || entry.name;
+  const reference =
+    entry.resolvedType === "rundskriv" && extracted?.document_number
+      ? `Rundskriv ${extracted.document_number}`
+      : entry.resolvedReference;
 
   const result = insertProvision.run(
     sourcebookId,
-    entry.resolvedReference,
+    reference,
     title,
     text,
     entry.resolvedType,
@@ -518,7 +524,7 @@ async function ingestArticlePage(entry: IndexEntry): Promise<void> {
   }
 
   console.log(
-    `  ✓ ${entry.resolvedReference}: ${(extracted?.sections.length ?? 0)} sections, ${pdfCount} PDFs (+${pdfChars} chars)`,
+    `  ✓ ${reference}: ${(extracted?.sections.length ?? 0)} sections, ${pdfCount} PDFs (+${pdfChars} chars)`,
   );
 }
 

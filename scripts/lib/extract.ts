@@ -48,6 +48,8 @@ export interface ExtractedPage {
   replaces: string;
   /** ISO date from <meta property="article:published_time"> */
   published: string;
+  /** "4/2022" from the page's "Dokumentnummer: 4/2022", or "" */
+  document_number: string;
 }
 
 // ── HTML extraction ─────────────────────────────────────────────────────────
@@ -378,11 +380,60 @@ function walkArticle(
  * Extract a Finanstilsynet rundskriv/veiledning page into a structured form.
  * `baseUrl` is used to resolve relative hrefs and as the canonical link.
  */
+interface ReactPageProps {
+  pageData?: {
+    header?: {
+      heading?: string;
+      publishInfo?: { articleRunningNumberText?: string | null };
+      preamble?: { fragments?: { componentName?: string; data?: unknown }[] };
+    };
+    mainBody?: { fragments?: { componentName?: string; data?: unknown }[] };
+    attachments?: { attachments?: { href?: string; linkText?: string }[] } | null;
+  };
+}
+
+const REACT_PAGE_MARKER = "React.createElement(FullReactPage,";
+
+/**
+ * finanstilsynet.no renders pages client-side from a JSON props object.
+ * Rebuild the article HTML that the extractor below expects from it.
+ */
+function articleHtmlFromReactProps(html: string): string | null {
+  const start = html.indexOf(REACT_PAGE_MARKER);
+  if (start < 0) return null;
+  const end = html.indexOf("</script>", start);
+  const json = html
+    .slice(start + REACT_PAGE_MARKER.length, end)
+    .trim()
+    .replace(/\)\);?$/, "");
+  const page = (JSON.parse(json) as ReactPageProps).pageData;
+  if (!page) return null;
+
+  const $ = cheerio.load(
+    "<article><h1></h1><div id='documentNumber'></div><div id='articleMainBody'></div><div class='attachments'></div></article>",
+  );
+  $("h1").text(page.header?.heading ?? "");
+  $("#documentNumber").text(page.header?.publishInfo?.articleRunningNumberText ?? "");
+  const body = [
+    ...(page.header?.preamble?.fragments ?? []),
+    ...(page.mainBody?.fragments ?? []),
+  ]
+    .filter((f) => f.componentName === "HtmlString" && typeof f.data === "string")
+    .map((f) => f.data as string)
+    .join("\n");
+  $("#articleMainBody").html(body);
+  for (const a of page.attachments?.attachments ?? []) {
+    if (!a.href) continue;
+    $(".attachments").append($("<a></a>").attr("href", a.href).text(a.linkText ?? ""));
+  }
+  return $.html();
+}
+
 export function extractRundskrivPage(
   html: string,
   baseUrl: string,
 ): ExtractedPage {
-  const $ = cheerio.load(html);
+  const $ = cheerio.load(articleHtmlFromReactProps(html) ?? html);
 
   const title = $("article h1").first().text().replace(/\s+/g, " ").trim() ||
     $("h1").first().text().replace(/\s+/g, " ").trim() ||
@@ -391,6 +442,9 @@ export function extractRundskrivPage(
 
   const published =
     $('meta[property="article:published_time"]').attr("content") ?? "";
+
+  const document_number =
+    $("#documentNumber").text().match(/(\d+\/\d{4})/)?.[1] ?? "";
 
   // The whole article container — used for scanning attachments and the
   // free-text "erstatter ... rundskriv N/YYYY" supersession pattern. PDF
@@ -467,6 +521,7 @@ export function extractRundskrivPage(
     applies_to: appliesTo,
     replaces,
     published,
+    document_number,
   };
 }
 
