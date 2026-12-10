@@ -5,7 +5,8 @@
  *     structured object with title, sections, attachments, applies_to,
  *     replaces, etc.
  *
- *   extractPdfText(buffer) — extract text from a PDF buffer using
+ *   extractPdfText(buffer) / extractPdfPages(buffer) — extract text (whole or
+ *     per printed page) from a PDF buffer using
  *     pdfjs-dist (no native modules, no canvas).
  */
 
@@ -546,6 +547,60 @@ async function loadPdfjs(): Promise<typeof import("pdfjs-dist/legacy/build/pdf.m
   pdfjsModule = mod;
   return mod;
 }
+function pageText(items: PdfTextItem[]): string {
+  const lines: string[] = [];
+  let currentLine = "";
+  let lastY: number | null = null;
+  let lastX: number | null = null;
+  for (const raw of items) {
+    if (typeof raw.str !== "string") continue;
+    const y = Math.round(raw.transform?.[5] ?? 0);
+    const x = raw.transform?.[4] ?? 0;
+    if (lastY !== null && Math.abs(y - lastY) > 1) {
+      lines.push(currentLine);
+      currentLine = "";
+      lastX = null;
+    }
+    // Insert a space if we're continuing a line and there's a horizontal gap
+    if (
+      lastX !== null &&
+      currentLine.length > 0 &&
+      x - lastX > (raw.height ?? 6) &&
+      !currentLine.endsWith(" ")
+    ) {
+      currentLine += " ";
+    }
+    currentLine += raw.str;
+    if (raw.hasEOL) {
+      lines.push(currentLine);
+      currentLine = "";
+      lastY = null;
+      lastX = null;
+    } else {
+      lastY = y;
+      lastX = x + (raw.width ?? 0);
+    }
+  }
+  if (currentLine.length > 0) lines.push(currentLine);
+
+  // Collapse triple+ blank lines and trim
+  return lines
+    .map((l) => l.replace(/[ \t]+/g, " ").trimEnd())
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+async function openPdf(buffer: Buffer | Uint8Array) {
+  const pdfjsLib = await loadPdfjs();
+  return pdfjsLib.getDocument({
+    data: new Uint8Array(buffer),
+    disableFontFace: true,
+    isEvalSupported: false,
+    useSystemFonts: false,
+    verbosity: 0,
+  }).promise;
+}
 
 /**
  * Extract text from a PDF buffer. Uses pdfjs-dist's legacy build (no worker,
@@ -555,74 +610,56 @@ async function loadPdfjs(): Promise<typeof import("pdfjs-dist/legacy/build/pdf.m
 export async function extractPdfText(
   buffer: Buffer | Uint8Array,
 ): Promise<{ text: string; pages: number }> {
-  const pdfjsLib = await loadPdfjs();
-  const data =
-    buffer instanceof Uint8Array
-      ? new Uint8Array(buffer)
-      : new Uint8Array(buffer);
-
-  const loadingTask = pdfjsLib.getDocument({
-    data,
-    disableFontFace: true,
-    isEvalSupported: false,
-    useSystemFonts: false,
-    verbosity: 0,
-  });
-  const doc = await loadingTask.promise;
+  const doc = await openPdf(buffer);
 
   const pageTexts: string[] = [];
   for (let i = 1; i <= doc.numPages; i++) {
     const page = await doc.getPage(i);
     const content = await page.getTextContent();
-    const lines: string[] = [];
-    let currentLine = "";
-    let lastY: number | null = null;
-    let lastX: number | null = null;
-    for (const raw of content.items as unknown as PdfTextItem[]) {
-      if (typeof raw.str !== "string") continue;
-      const y = Math.round(raw.transform?.[5] ?? 0);
-      const x = raw.transform?.[4] ?? 0;
-      if (lastY !== null && Math.abs(y - lastY) > 1) {
-        lines.push(currentLine);
-        currentLine = "";
-        lastX = null;
-      }
-      // Insert a space if we're continuing a line and there's a horizontal gap
-      if (
-        lastX !== null &&
-        currentLine.length > 0 &&
-        x - lastX > (raw.height ?? 6) &&
-        !currentLine.endsWith(" ")
-      ) {
-        currentLine += " ";
-      }
-      currentLine += raw.str;
-      if (raw.hasEOL) {
-        lines.push(currentLine);
-        currentLine = "";
-        lastY = null;
-        lastX = null;
-      } else {
-        lastY = y;
-        lastX = x + (raw.width ?? 0);
-      }
-    }
-    if (currentLine.length > 0) lines.push(currentLine);
-
-    // Collapse triple+ blank lines and trim
-    const pageText = lines
-      .map((l) => l.replace(/[ \t]+/g, " ").trimEnd())
-      .join("\n")
-      .replace(/\n{3,}/g, "\n\n")
-      .trim();
-    pageTexts.push(pageText);
-    // Free page resources
+    pageTexts.push(pageText(content.items as unknown as PdfTextItem[]));
     page.cleanup();
   }
+  const pages = doc.numPages;
   await doc.destroy();
 
-  return {
-    text: pageTexts.join("\n\n").trim(),
-    pages: doc.numPages,
-  };
+  return { text: pageTexts.join("\n\n").trim(), pages };
+}
+
+export interface PrintedPage {
+  /** Printed page number, counted from 1 at the first PDF page */
+  number: number;
+  text: string;
+}
+
+/**
+ * Extract text per printed page. With `spreads`, a landscape PDF page holds
+ * two printed pages side by side; its items are split at the horizontal middle.
+ */
+export async function extractPdfPages(
+  buffer: Buffer | Uint8Array,
+  opts: { spreads?: boolean } = {},
+): Promise<{ pages: PrintedPage[]; pdfPages: number }> {
+  const doc = await openPdf(buffer);
+
+  const pages: PrintedPage[] = [];
+  let number = 1;
+  for (let i = 1; i <= doc.numPages; i++) {
+    const page = await doc.getPage(i);
+    const { width, height } = page.getViewport({ scale: 1 });
+    const items = (await page.getTextContent()).items as unknown as PdfTextItem[];
+    if (opts.spreads && width > height) {
+      const middle = width / 2;
+      const left = items.filter((it) => (it.transform?.[4] ?? 0) < middle);
+      const right = items.filter((it) => (it.transform?.[4] ?? 0) >= middle);
+      pages.push({ number: number++, text: pageText(left) });
+      pages.push({ number: number++, text: pageText(right) });
+    } else {
+      pages.push({ number: number++, text: pageText(items) });
+    }
+    page.cleanup();
+  }
+  const pdfPages = doc.numPages;
+  await doc.destroy();
+
+  return { pages, pdfPages };
 }

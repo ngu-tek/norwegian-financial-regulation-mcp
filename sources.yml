@@ -25,6 +25,24 @@ sources:
     languages:
       - "no"
 
+  - name: "Økokrim, PST and Finanstilsynet AML/CFT risk and threat assessments"
+    authority: "Økokrim / PST / Finanstilsynet"
+    official_url: "https://www.okokrim.no/trussel-og-risikovurderinger.549350.no.html"
+    retrieval_method: "PDF_FETCH"
+    format: "PDF"
+    authentication: "none"
+    update_frequency: "on_publication"
+    license:
+      type: "Public Domain (Norwegian government publications)"
+      url: "https://www.okokrim.no/"
+      summary: "Norwegian government publications are freely available"
+    coverage:
+      scope: "NRA 2022, NRA 2026, NRA TF 2026, Finanstilsynet risikovurdering 2023, Økokrim trusselvurdering 2024 and 2026"
+      item_count: 6
+    languages:
+      - "no"
+      - "en"
+
   - name: "Lovdata (Norwegian Legal Information System)"
     authority: "Lovdata"
     official_url: "https://lovdata.no"

@@ -15,7 +15,7 @@ Full-text search across Finanstilsynet regulatory provisions. Returns forskrifte
 | Name | Type | Required | Description |
 |------|------|----------|-------------|
 | `query` | string | Yes | Search query in Norwegian or English (e.g., `hvitvaskingsloven`, `IKT-sikkerhet`, `kapitaldekning`, `Solvens II`) |
-| `sourcebook` | string | No | Filter by sourcebook ID: `FTNO_FORSKRIFTER`, `FTNO_RUNDSKRIV`, `FTNO_VEILEDNINGER` |
+| `sourcebook` | string | No | Filter by sourcebook ID: `FTNO_FORSKRIFTER`, `FTNO_RUNDSKRIV`, `FTNO_VEILEDNINGER`, `NO_AML_RISIKOVURDERINGER` |
 | `status` | string | No | Filter by status: `in_force`, `deleted`, `not_yet_in_force`. Defaults to all. |
 | `limit` | number | No | Maximum results (default 20, max 100) |
 
@@ -45,8 +45,9 @@ Get a specific Finanstilsynet provision by sourcebook and reference. Returns the
 
 | Name | Type | Required | Description |
 |------|------|----------|-------------|
-| `sourcebook` | string | Yes | Sourcebook identifier: `FTNO_FORSKRIFTER`, `FTNO_RUNDSKRIV`, or `FTNO_VEILEDNINGER` |
-| `reference` | string | Yes | Full provision reference (e.g., `Rundskriv 14/2021`) |
+| `sourcebook` | string | Yes | Sourcebook identifier: `FTNO_FORSKRIFTER`, `FTNO_RUNDSKRIV`, `FTNO_VEILEDNINGER`, or `NO_AML_RISIKOVURDERINGER` |
+| `reference` | string | Yes | Full provision reference (e.g., `Rundskriv 14/2021`, `NRA 2022`) |
+| `section` | string | No | Return only this section. A section number (`3.2`), or for `NO_AML_RISIKOVURDERINGER` a printed page (`12`, `s. 12`) or page range (`12-14`). The response then has no `text` field. |
 
 **Returns:** Single provision record with all fields, or an error if not found.
 

@@ -6,6 +6,8 @@
  *   - finanstilsynet.no individual pages — full text of each rundskriv/veiledning
  *   - finanstilsynet.no API (type 104) — tilsynsrapporter og vedtak (enforcement)
  *   - lovdata.no — key financial forskrifter (regulations)
+ *   - okokrim.no, pst.no, finanstilsynet.no — national AML/CFT risk and
+ *     threat assessments (PDF), stored per printed page
  *
  * For rundskriv and veiledninger we now also:
  *   - parse the HTML article into numbered sections (provision_sections),
@@ -24,6 +26,7 @@ import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { SCHEMA_SQL } from "../src/db.js";
 import {
+  extractPdfPages,
   extractPdfText,
   extractRundskrivPage,
   type ExtractedAttachment,
@@ -32,7 +35,13 @@ import {
 const DB_PATH = process.env["NO_FIN_DB_PATH"] ?? "data/no-fin.db";
 const force = process.argv.includes("--force");
 
-const STAGES = new Set(["rundskriv", "veiledninger", "enforcement", "forskrifter"]);
+const STAGES = new Set([
+  "rundskriv",
+  "veiledninger",
+  "enforcement",
+  "forskrifter",
+  "risikovurderinger",
+]);
 const onlyArg = process.argv.find((a) => a.startsWith("--only="));
 const enabledStages = onlyArg
   ? new Set(
@@ -95,6 +104,12 @@ const sourcebooks = [
     name: "Finanstilsynet Veiledninger (Guidance)",
     description:
       "Non-binding guidance documents (veiledninger) published by Finanstilsynet explaining the application and interpretation of Norwegian and EEA financial regulation.",
+  },
+  {
+    id: "NO_AML_RISIKOVURDERINGER",
+    name: "Risiko- og trusselvurderinger – hvitvasking og terrorfinansiering",
+    description:
+      "National AML/CFT risk and threat assessments: Nasjonal risikovurdering (NRA, Økokrim/PST), Finanstilsynet's risikovurdering, and Økokrim's trusselvurdering. One section per printed page (section_number 's. N').",
   },
 ];
 
@@ -738,6 +753,151 @@ async function fetchForskrifter(): Promise<void> {
   console.log(`Forskrifter: ${inserted} inserted, ${skipped} skipped`);
 }
 
+// ── National AML/CFT risk and threat assessments (PDF) ─────────────────────
+
+interface RiskReport {
+  reference: string;
+  title: string;
+  type: "risikovurdering" | "trusselvurdering";
+  published: string;
+  landingUrl: string;
+  pdfUrl: string;
+  replaces?: string;
+  /** Landscape PDF pages that hold two printed pages side by side */
+  spreads?: boolean;
+}
+
+const RISK_REPORTS: RiskReport[] = [
+  {
+    reference: "NRA 2022",
+    title: "Nasjonal risikovurdering – hvitvasking og terrorfinansiering 2022",
+    type: "risikovurdering",
+    published: "2022-11-30",
+    landingUrl: "https://www.okokrim.no/nasjonal-risikovurdering-2022.6571827-549344.html",
+    pdfUrl:
+      "https://www.okokrim.no/getfile.php/5092547.2528.wsnnuzijatltml/Nasjonal+risikovurdering+hvitvasking+og+terrorfinansiering+2022-nett.pdf",
+  },
+  {
+    reference: "NRA 2026",
+    title: "Nasjonal risikovurdering hvitvasking 2026",
+    type: "risikovurdering",
+    published: "2026-06-24",
+    landingUrl:
+      "https://www.okokrim.no/nasjonal-risikovurdering-2026-hvitvasking-truer-samfunnsstrukturene-i-norge.6748724-549350.html",
+    pdfUrl:
+      "https://www.okokrim.no/getfile.php/5498347.2528.jjlpqmzkzmkl7m/Nasjonal+risikovurdering+hvitvasking+2026-digital.pdf",
+    replaces: "NRA 2022",
+  },
+  {
+    // The Norwegian PDF has no text layer; PST's English edition has one.
+    reference: "NRA TF 2026",
+    title: "National Risk Assessment – Terrorist Financing 2026 (PST)",
+    type: "risikovurdering",
+    published: "2026-06-24",
+    landingUrl:
+      "https://www.pst.no/nasjonal-risikovurdering-2026-storst-risiko-for-fordekt-terrorfinansiering-fra-norge-til-utlandet/",
+    pdfUrl: "https://www.pst.no/wp-content/uploads/2026/06/NRA-Terror-Financing-2026.pdf",
+    replaces: "NRA 2022",
+  },
+  {
+    reference: "Finanstilsynet risikovurdering 2023",
+    title: "Risikovurdering 2023 – hvitvasking og terrorfinansiering",
+    type: "risikovurdering",
+    published: "2023-05-10",
+    landingUrl:
+      "https://www.finanstilsynet.no/nyhetsarkiv/nyheter/2023/risikovurdering-hvitvasking-og-terrorfinansiering/",
+    pdfUrl:
+      "https://www.finanstilsynet.no/contentassets/6de27c06627b490b9991c285a397cb1f/risikovurdering-2023-hvitvasking-og-terrorfinansiering.pdf",
+  },
+  {
+    reference: "Økokrim trusselvurdering 2024",
+    title: "Økokrims trusselvurdering 2024",
+    type: "trusselvurdering",
+    published: "2024-10-29",
+    landingUrl:
+      "https://www.okokrim.no/oekokrims-trusselvurdering-2024-omfattende-trusler-mot-samfunn-og-naeringsliv.6693725-549350.html",
+    pdfUrl:
+      "https://www.okokrim.no/getfile.php/5363097.2528.ajtsilqbikkmsk/2024_Trusselvurdering_%C3%98kokrim_nett.pdf",
+    spreads: true,
+  },
+  {
+    reference: "Økokrim trusselvurdering 2026",
+    title: "Økokrims trusselvurdering 2026",
+    type: "trusselvurdering",
+    published: "2026-10-08",
+    landingUrl:
+      "https://www.okokrim.no/kriminelle-nettverk-bygger-seg-inn-i-det-legale-naeringslivet.6754573-549350.html",
+    pdfUrl:
+      "https://www.okokrim.no/getfile.php/5510372.2528.tkmjwtlkpniiti/2026_Trusselvurdering_%C3%98kokrim-nett.pdf",
+    replaces: "Økokrim trusselvurdering 2024",
+  },
+];
+
+async function ingestRiskReport(report: RiskReport): Promise<void> {
+  await sleep(PDF_DELAY_MS);
+  const { buffer, bytes } = await fetchBuffer(report.pdfUrl);
+  const { pages, pdfPages } = await extractPdfPages(buffer, {
+    spreads: report.spreads ?? false,
+  });
+  const withText = pages.filter((p) => p.text.length > 0);
+  const chars = withText.reduce((n, p) => n + p.text.length, 0);
+  if (chars / pages.length < MIN_PDF_CHARS_PER_PAGE) {
+    throw new Error(
+      `${report.reference}: ${chars} chars across ${pages.length} pages — PDF has no usable text layer`,
+    );
+  }
+
+  const text = withText.map((p) => `--- s. ${p.number} ---\n${p.text}`).join("\n\n");
+  const filename = decodeURIComponent(
+    new URL(report.pdfUrl).pathname.split("/").pop() ?? "",
+  ).replace(/\+/g, " ");
+
+  db.transaction(() => {
+    const result = insertProvision.run(
+      "NO_AML_RISIKOVURDERINGER",
+      report.reference,
+      report.title,
+      text,
+      report.type,
+      "in_force",
+      report.published,
+      "",
+      "",
+      report.landingUrl,
+      "",
+      report.replaces ?? "",
+      "pdf_only",
+    );
+    const provisionId = Number(result.lastInsertRowid);
+    let ord = 0;
+    for (const p of withText) {
+      insertSection.run(provisionId, `s. ${p.number}`, null, 1, ord++, p.text);
+    }
+    insertAttachment.run(
+      provisionId,
+      report.pdfUrl,
+      "application/pdf",
+      filename,
+      text,
+      pdfPages,
+      bytes,
+    );
+  })();
+
+  console.log(
+    `  ✓ ${report.reference}: ${withText.length}/${pages.length} printed pages with text (${chars} chars)`,
+  );
+}
+
+async function fetchRiskReports(): Promise<void> {
+  if (!enabledStages.has("risikovurderinger")) return;
+
+  console.log("\n--- Fetching national AML/CFT risk and threat assessments ---");
+  for (const report of RISK_REPORTS) {
+    await ingestRiskReport(report);
+  }
+}
+
 // ── Update coverage.json ────────────────────────────────────────────────────
 
 function singleCount(sql: string): number {
@@ -769,6 +929,9 @@ function updateCoverage(): void {
   );
   const forskriftCount = singleCount(
     "SELECT count(*) as cnt FROM provisions WHERE sourcebook_id = 'FTNO_FORSKRIFTER'",
+  );
+  const riskReportCount = singleCount(
+    "SELECT count(*) as cnt FROM provisions WHERE sourcebook_id = 'NO_AML_RISIKOVURDERINGER'",
   );
 
   const now = new Date().toISOString().split("T")[0]!;
@@ -811,6 +974,16 @@ function updateCoverage(): void {
         refresh_frequency: "quarterly",
       },
       {
+        id: "no_aml_risikovurderinger",
+        name: "Risiko- og trusselvurderinger – hvitvasking og terrorfinansiering",
+        authority: "Økokrim / PST / Finanstilsynet",
+        url: "https://www.okokrim.no/trussel-og-risikovurderinger.549350.no.html",
+        item_count: riskReportCount,
+        item_type: "provision",
+        last_refresh: now,
+        refresh_frequency: "on_publication",
+      },
+      {
         id: "enforcement_actions",
         name: "Finanstilsynet Tilsynsrapporter og Vedtak",
         authority: "Finanstilsynet",
@@ -827,7 +1000,7 @@ function updateCoverage(): void {
       pdf_attachments_with_text: pdfTextCount,
     },
     summary: {
-      total_sources: 4,
+      total_sources: 5,
       total_items: provisionCount + enforcementCount,
       sourcebooks: sourcebookCount,
       fts_entries: ftsCount,
@@ -842,6 +1015,7 @@ function updateCoverage(): void {
   console.log(`    Forskrifter:         ${forskriftCount}`);
   console.log(`    Rundskriv:           ${rundskrivCount}`);
   console.log(`    Veiledninger:        ${veiledningCount}`);
+  console.log(`    Risikovurderinger:   ${riskReportCount}`);
   console.log(`  Provision sections:    ${sectionCount}`);
   console.log(`  Attachments:           ${attachmentCount}`);
   console.log(`    PDFs w/ text:        ${pdfTextCount}`);
@@ -858,6 +1032,7 @@ async function main(): Promise<void> {
   await fetchAllRundskrivVeiledninger();
   await fetchEnforcementActions();
   await fetchForskrifter();
+  await fetchRiskReports();
 
   updateCoverage();
 

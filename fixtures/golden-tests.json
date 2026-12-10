@@ -97,6 +97,62 @@
       "tool": "no_fin_search_regulations",
       "input": { "query": "verdipapir", "status": "in_force" },
       "assertions": { "result_not_empty": true, "min_results": 1 }
+    },
+    {
+      "id": "no-fin-013",
+      "category": "search",
+      "description": "Search AML/CFT risk assessments for 'muldyr' (money mules)",
+      "tool": "no_fin_search_regulations",
+      "input": { "query": "muldyr", "sourcebook": "NO_AML_RISIKOVURDERINGER" },
+      "assertions": { "result_not_empty": true, "min_results": 1 }
+    },
+    {
+      "id": "no-fin-014",
+      "category": "data_retrieval",
+      "description": "Get NRA 2022 by reference",
+      "tool": "no_fin_get_regulation",
+      "input": { "sourcebook": "NO_AML_RISIKOVURDERINGER", "reference": "NRA 2022" },
+      "assertions": { "result_not_empty": true, "any_result_contains": "okokrim.no" }
+    },
+    {
+      "id": "no-fin-015",
+      "category": "data_retrieval",
+      "description": "Get one printed page of NRA 2022 (citation 'NRA 2022 s. 12')",
+      "tool": "no_fin_get_regulation",
+      "input": { "sourcebook": "NO_AML_RISIKOVURDERINGER", "reference": "NRA 2022", "section": "12" },
+      "assertions": { "result_not_empty": true, "any_result_contains": "Norsk økonomi" }
+    },
+    {
+      "id": "no-fin-016",
+      "category": "data_retrieval",
+      "description": "Get a page range of Finanstilsynet risikovurdering 2023",
+      "tool": "no_fin_get_regulation",
+      "input": { "sourcebook": "NO_AML_RISIKOVURDERINGER", "reference": "Finanstilsynet risikovurdering 2023", "section": "s. 3-4" },
+      "assertions": { "result_not_empty": true, "any_result_contains": "s. 4" }
+    },
+    {
+      "id": "no-fin-017",
+      "category": "data_retrieval",
+      "description": "Get a right-hand page from a two-page spread in Økokrim trusselvurdering 2024",
+      "tool": "no_fin_get_regulation",
+      "input": { "sourcebook": "NO_AML_RISIKOVURDERINGER", "reference": "Økokrim trusselvurdering 2024", "section": "5" },
+      "assertions": { "result_not_empty": true, "any_result_contains": "Innledning" }
+    },
+    {
+      "id": "no-fin-018",
+      "category": "search",
+      "description": "Search page sections of the risk assessments for 'kryptoeiendeler'",
+      "tool": "no_fin_search_sections",
+      "input": { "query": "kryptoeiendeler", "sourcebook": "NO_AML_RISIKOVURDERINGER" },
+      "assertions": { "result_not_empty": true, "min_results": 1 }
+    },
+    {
+      "id": "no-fin-019",
+      "category": "negative_test",
+      "description": "Non-existent page of a risk assessment handles gracefully",
+      "tool": "no_fin_get_regulation",
+      "input": { "sourcebook": "NO_AML_RISIKOVURDERINGER", "reference": "NRA 2022", "section": "999" },
+      "assertions": { "handles_gracefully": true }
     }
   ]
 }

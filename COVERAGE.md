@@ -22,6 +22,7 @@ Current coverage of Norwegian financial sector regulatory data from Finanstilsyn
 | `FTNO_FORSKRIFTER` | Forskrifter (Regulations) | Binding financial regulations issued under Norwegian law | 158 |
 | `FTNO_RUNDSKRIV` | Rundskriv (Circulars) | Supervisory circulars providing interpretation and expectations | 109 |
 | `FTNO_VEILEDNINGER` | Veiledninger (Guidance) | Non-binding guidance on regulatory compliance | 106 |
+| `NO_AML_RISIKOVURDERINGER` | Risiko- og trusselvurderinger (AML/CFT risk and threat assessments) | Økokrim, PST and Finanstilsynet assessments, one section per printed page | 6 |
 
 ## Provision Breakdown
 

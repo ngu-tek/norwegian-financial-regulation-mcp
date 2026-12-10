@@ -2,7 +2,8 @@
  * SQLite database access layer for the Finanstilsynet MCP server.
  *
  * Schema mirrors the Norwegian Finanstilsynet regulatory structure:
- *   - sourcebooks            FTNO_FORSKRIFTER, FTNO_RUNDSKRIV, FTNO_VEILEDNINGER
+ *   - sourcebooks            FTNO_FORSKRIFTER, FTNO_RUNDSKRIV, FTNO_VEILEDNINGER,
+ *                            NO_AML_RISIKOVURDERINGER
  *   - provisions             individual forskrifter, rundskriv, veiledninger
  *   - provision_sections     numbered subsections of a rundskriv/veiledning
  *   - provision_attachments  PDFs (and other downloads) linked from a provision
@@ -365,6 +366,46 @@ export function getProvisionSections(provisionId: number): ProvisionSection[] {
        FROM provision_sections WHERE provision_id = ? ORDER BY ord`,
     )
     .all(provisionId);
+}
+
+const MAX_PAGE_RANGE = 50;
+
+/**
+ * Sections of a provision that match a section number. Accepts "3.2", a page
+ * ("12", "s. 12", "side 12") or a page range ("12-14", at most 50 pages).
+ */
+export function getProvisionSectionsByNumber(
+  provisionId: number,
+  section: string,
+): ProvisionSection[] {
+  const db = getDb();
+  const wanted = section.trim();
+  const page = wanted.replace(/^(s\.|side|page|p\.)\s*/i, "");
+  const range = page.match(/^(\d+)\s*[-–]\s*(\d+)$/);
+  if (range) {
+    const first = Number(range[1]);
+    const last = Math.min(Number(range[2]), first + MAX_PAGE_RANGE - 1);
+    const numbers: string[] = [];
+    for (let n = first; n <= last; n++) {
+      numbers.push(`s. ${n}`);
+    }
+    return db
+      .prepare<ProvisionSection>(
+        `SELECT id, provision_id, section_number, section_title, depth, ord, text
+         FROM provision_sections
+         WHERE provision_id = ? AND section_number IN (SELECT value FROM json_each(?))
+         ORDER BY ord`,
+      )
+      .all(provisionId, JSON.stringify(numbers));
+  }
+  return db
+    .prepare<ProvisionSection>(
+      `SELECT id, provision_id, section_number, section_title, depth, ord, text
+       FROM provision_sections
+       WHERE provision_id = ? AND section_number IN (?, ?)
+       ORDER BY ord`,
+    )
+    .all(provisionId, wanted, `s. ${page}`);
 }
 
 export function getProvisionAttachments(
